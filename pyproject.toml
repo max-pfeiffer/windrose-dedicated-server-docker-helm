@@ -8,14 +8,30 @@ authors = [
 license = "MIT"
 readme = "README.md"
 requires-python = ">=3.13,<4"
-dependencies = [
+# The package (src/windrose_server) is the container's supervisor. It uses the
+# standard library only: the image gets Debian's python3 and nothing else.
+dependencies = []
+
+[project.scripts]
+windrose-server = "windrose_server.supervisor:main"
+windrose-healthcheck = "windrose_server.health:main"
+
+[build-system]
+requires = ["uv_build>=0.11.19,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "windrose_server"
+
+[dependency-groups]
+# For the build/ publish CLI on the host. Never part of the image.
+publish = [
     "click==8.5.1",
     "python-on-whales==0.81.0",
     "steam[client]==1.4.4",
 ]
-
-[dependency-groups]
 dev = [
+    { include-group = "publish" },
     "furl==2.1.4",
     "pre-commit==4.7.0",
     "pytest==9.2.0",
@@ -23,11 +39,8 @@ dev = [
     "pytest-cov==7.1.0",
 ]
 
-[tool.uv]
-package = false
-
 [tool.ruff]
-src = ["build", "tests"]
+src = ["build", "src", "tests"]
 extend-exclude = ["charts", "examples"]
 
 [tool.ruff.lint]

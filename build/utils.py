@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+from typing import NamedTuple
 
 import requests
 from python_on_whales import DockerClient
@@ -24,12 +25,40 @@ def get_podman_client() -> DockerClient:
     return DockerClient(client_call=client_call, client_type="podman")
 
 
+OFFICIAL_IMAGE_REPOSITORY: str = "docker.io/windroseserver/windroseserver"
+
+
+class OfficialImage(NamedTuple):
+    """A build of the official Windrose server image on Docker Hub."""
+
+    tag: str
+    digest: str
+
+    @property
+    def reference(self) -> str:
+        """Return the reference pinned to tag and digest.
+
+        :return:
+        """
+        return f"{OFFICIAL_IMAGE_REPOSITORY}:{self.tag}@{self.digest}"
+
+
 def get_context() -> Path:
-    """Return Docker build context.
+    """Return the container build context: the repository root.
+
+    The root's .containerignore lets only the Python project through.
 
     :return:
     """
-    return Path(__file__).parent.resolve()
+    return Path(__file__).parent.parent.resolve()
+
+
+def get_containerfile() -> Path:
+    """Return the Containerfile of the image.
+
+    :return:
+    """
+    return Path(__file__).parent.resolve() / "Containerfile"
 
 
 def get_image_reference(
@@ -103,13 +132,14 @@ def get_docker_hub_tags(namespace: str, repository: str) -> list[dict]:
     return tags
 
 
-def get_official_image_build_tag() -> str:
-    """Return the build tag the official image's latest tag points to.
+def get_official_image() -> OfficialImage:
+    """Return the build the official image's latest tag points to.
 
     The windroseserver/windroseserver repository tags every image with a
     version/build ID tag (e.g. 0.10.0.7.33-372c3516) and moves the latest
     tag to the same digest. Resolving the digest of the latest tag to its
     companion tag reliably identifies the build the latest tag points to.
+    The tag is also the server's DeploymentId.
 
     :return:
     """
@@ -132,7 +162,15 @@ def get_official_image_build_tag() -> str:
             "windroseserver/windroseserver:latest"
         )
     build_tags.sort(key=lambda tag: tag["tag_last_pushed"], reverse=True)
-    return build_tags[0]["name"]
+    return OfficialImage(tag=build_tags[0]["name"], digest=latest_tag["digest"])
+
+
+def get_official_image_build_tag() -> str:
+    """Return the build tag the official image's latest tag points to.
+
+    :return:
+    """
+    return get_official_image().tag
 
 
 def official_image_latest_tag_changed() -> bool:

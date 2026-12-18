@@ -17,6 +17,15 @@ services:
     image: "pfeiffermax/windrose-dedicated-server:latest"
     pull_policy: always
     container_name: "windrose-server"
+    # The server saves the world when it stops. Give it time before it is killed
+    # (WINDROSE_SHUTDOWN_TIMEOUT, default 60 s, plus a margin).
+    stop_grace_period: 90s
+    healthcheck:
+      test: ["CMD", "windrose-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10m
+      start_interval: 5s
     environment:
       PASSWORD: "supersecret"
       SERVER_NAME: "Atlantis"

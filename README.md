@@ -45,8 +45,9 @@ on your setup.
 ## Usage
 ### Configuration
 You can configure the Windrose server with the following environment variables:
-* `INVITE_CODE` - invite code to find your server. 0-9, a-z and A-Z symbols are allowed. Should contain at least 6 symbols. Case sensitive.
-* `PASSWORD` - this is the password.
+* `INVITE_CODE` - invite code to find your server. 0-9, a-z and A-Z symbols are allowed. Should contain at least 6 symbols. Case sensitive.
+   If not set (or empty), the server generates one, and it is kept on the volume.
+* `PASSWORD` - this is the password. `PASSWORD_FILE` can name a file holding it instead (Docker/Podman secrets).
 * `SERVER_NAME` - name of your server. Helpful if invite codes look similar
 * `MAX_PLAYER_COUNT` - maximum number of simultaneous players on your server.
 * `USER_SELECTED_REGION` - specifies the region for the Connection Service. Supported options: SEA, CIS, EU
@@ -61,6 +62,21 @@ You can configure the Windrose server with the following environment variables:
 * `WORLD_ISLAND_ID` - ID of the world the server should load. Only needed if you want to switch to another world,
    see [Importing a save game](#importing-a-save-game).
 
+Variables that are not set leave the current value in `ServerDescription.json` as it is. Booleans accept
+`true`/`false` (also `1`/`0`, `yes`/`no`, `on`/`off`); anything else counts as `false`, with a warning. An invite
+code or region the server documentation does not allow is passed on with a warning. Values that cannot work at all
+(e.g. a port that is not a number) stop the container with exit code 64 and a message naming the variable.
+
+The container itself can be tuned with these optional variables:
+* `WINDROSE_SHUTDOWN_TIMEOUT` - seconds the server gets to save the world and exit on stop (default `60`). Give the
+   container more time than that before it is killed: `--stop-timeout 90` with `docker run`, `stop_grace_period: 90s`
+   in docker compose. Docker's default is only 10 seconds.
+* `WINDROSE_LOG_TO_STDOUT` - stream the server's log file to the container log (default `true`). The password the
+   server writes into its log is replaced by `***`. With `false` the container log only shows the container's own
+   messages; the server's log is in `R5/Saved/Logs` on the volume (with the password in plain text).
+* `WINDROSE_LOG_KEEP` - number of log files to keep in `R5/Saved/Logs`, `0` keeps all (default `10`).
+* `WINDROSE_EXTRA_ARGS` - additional command line arguments for the server.
+
 Use `--env` to set these variables in the Docker image.
 
 As the Windrose server is running in the Docker container as a stateless application, you want to have all stateful server
@@ -68,16 +84,28 @@ data (config, saves, etc.) stored in a [Docker volume](https://docs.docker.com/s
 which is persisted **outside** the container. By default, the Windrose server stores that data in `/srv/windrose/R5/Saved`.
 You need to make sure that this directory is mounted on a [Docker Volume](https://docs.docker.com/storage/volumes/).
 
-The server needs a unique and stable `PersistentServerId` so that invite codes keep resolving to your server. On the
-first start a new id is generated automatically and persisted to `/srv/windrose/R5/Saved/persistent_server_id` so it
-survives container restarts. As long as you mount `/srv/windrose/R5/Saved` on a Docker Volume, you do not need to do
-anything. If you want to store this id somewhere else, you can override its location with the optional
-`PERSISTENT_SERVER_ID_FILE` environment variable.
+`ServerDescription.json` lives on that volume as well (`R5/Saved/ServerDescription.json`), so the server keeps its
+identity, invite code and world when the container is recreated. The server needs a unique and stable
+`PersistentServerId` so that invite codes keep resolving to your server. On the first start a new id is generated
+automatically and also persisted to `/srv/windrose/R5/Saved/persistent_server_id`. If you want to store this id
+somewhere else, you can override its location with the optional `PERSISTENT_SERVER_ID_FILE` environment variable.
+
+### How the container runs the server
+A small Python supervisor is the container's entrypoint (behind [tini](https://github.com/krallin/tini)). It
+writes `ServerDescription.json` from the environment variables, starts the native Linux server as the unprivileged
+user `windrose` (UID 10001), and streams the server's log to stdout. On `docker stop` it passes `SIGTERM` on to the
+server, which saves the world and exits; the container then exits with code 0, or 65 if the server reported that
+the save failed. The server files are read-only and
+owned by root: the container also runs with a read-only root file system (`--read-only`), as long as `/tmp` is writable.
+
+`windrose-healthcheck` reports the server healthy once it has loaded the world and, with direct connection, listens
+on its port (TCP and UDP). Use it as a health check, e.g. `--health-cmd windrose-healthcheck` or the
+`healthcheck` in the [docker compose example](examples/docker-compose/compose.yaml).
 
 ### Docker Run
 For testing purposes, you can fire up a Docker container like this:
 ```shell
-docker run -it --publish 28050:28050/tcp --publish 28050:28050/udp --env SERVER_NAME=MyServer --env MAX_PLAYER_COUNT=5 pfeiffermax/windrose-dedicated-server:latest
+docker run -it --stop-timeout 90 --publish 28050:28050/tcp --publish 28050:28050/udp --env SERVER_NAME=MyServer --env MAX_PLAYER_COUNT=5 --env USE_DIRECT_CONNECTION=true --env DIRECT_CONNECTION_SERVER_PORT=28050 pfeiffermax/windrose-dedicated-server:latest
 ```
 
 ### Docker Compose

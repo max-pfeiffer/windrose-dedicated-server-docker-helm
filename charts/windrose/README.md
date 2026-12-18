@@ -69,7 +69,12 @@ you want to check your monitoring and adjust `resource.limits.memory` when you s
 good idea to set the limit a bit higher than what you think the Windrose server will request.
 
 ### Startup Probe
-Windrose server startup is rather slow. This is mainly due to generating the world. So you might need to raise the
+The startup and liveness probes run `windrose-healthcheck` in the container. It succeeds once the server has loaded
+its world and listens on its port (TCP and UDP). The check exists in images published since chart version 1.5.0.
+If you pin an older image tag, set the probe of chart 1.4.0 instead:
+```yaml
+probeCommand: ["nc", "-nuzv", "127.0.0.1", "28050"]
+``` Generating the world on the first start can be slow. So you might need to raise the
 `failureThreshold` when you see the startup probe failing. Multiply `periodSeconds` with `failureThreshold` to get
 the maximum time for startup. These settings did work for me:
 ```yaml
@@ -77,6 +82,10 @@ startupProbe:
   periodSeconds: 10
   failureThreshold: 100
 ```
+
+### Graceful shutdown
+When a Pod stops, the server saves the world. It gets `windroseDedicatedServer.shutdownTimeout` seconds for that
+(default 60) before it is killed, and the chart sets `terminationGracePeriodSeconds` 30 seconds higher.
 
 ### Windrose server config
 Tweak the Windrose server config to your liking. You can add a list of server to `instances`. Please be aware that the
@@ -137,7 +146,7 @@ stringData:
   your-helm-release-name-0: |
     PASSWORD='your-password'
 ```
-The file is sourced by the container's entrypoint shell script, so single-quote the password if it contains
+The file is read with shell quoting rules (nothing in it is executed), so single-quote the password if it contains
 spaces or other characters that are special to the shell.
 If you want to run multiple instances, add additional data entries with a password for your instances i.e.
 `your-helm-release-name-1`, `your-helm-release-name-2` and so on. To be sure about the secret data structure you can 

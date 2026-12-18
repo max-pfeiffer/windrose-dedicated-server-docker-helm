@@ -15,10 +15,19 @@ services:
         target: "/srv/windrose/R5/Saved"
   windrose-server:
     # A locally built image on the remote builder, e.g.:
-    # podman --connection remotebuilder build --tag windrose:test build
+    # podman --connection remotebuilder build --platform linux/amd64 -f build/Containerfile --tag windrose:test .
     image: "${WINDROSE_IMAGE:-localhost/windrose:test}"
     pull_policy: never
     container_name: "windrose-remote-builder-server"
+    # The server saves the world when it stops. Give it time before it is killed
+    # (WINDROSE_SHUTDOWN_TIMEOUT, default 60 s, plus a margin).
+    stop_grace_period: 90s
+    healthcheck:
+      test: ["CMD", "windrose-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10m
+      start_interval: 5s
     depends_on:
       init-container:
         condition: service_completed_successfully

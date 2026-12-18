@@ -38,7 +38,7 @@ cannot be emulated sensibly on arm64.
 - The image built on the remote host:
 
   ```shell
-  podman --connection remotebuilder build --tag windrose:test build
+  podman --connection remotebuilder build --platform linux/amd64 -f build/Containerfile --tag windrose:test .
   ```
 
   The compose file defaults to `localhost/windrose:test`; set the

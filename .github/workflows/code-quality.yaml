@@ -5,6 +5,8 @@ on:
     paths:
       - .github/**
       - build/**
+      - src/**
+      - pyproject.toml
       - tests/**
       - uv.lock
 

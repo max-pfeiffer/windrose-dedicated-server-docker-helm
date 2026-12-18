@@ -33,6 +33,9 @@ spec:
       {{- end }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      # The supervisor passes SIGTERM on to the server, which saves the world. It kills
+      # the server after shutdownTimeout; the margin covers the kill.
+      terminationGracePeriodSeconds: {{ add .Values.windroseDedicatedServer.shutdownTimeout 30 }}
       containers:
         - name: {{ .Chart.Name }}
           securityContext:
@@ -48,6 +51,8 @@ spec:
               value: "/srv/windrose/config/$(POD_NAME)"
             - name: SECRET_FILE_PATH
               value: "/srv/windrose/secret/$(POD_NAME)"
+            - name: WINDROSE_SHUTDOWN_TIMEOUT
+              value: {{ .Values.windroseDedicatedServer.shutdownTimeout | quote }}
           ports:
             - name: server-port-tcp
               containerPort: {{ .Values.windroseDedicatedServer.port }}
@@ -63,10 +68,9 @@ spec:
             successThreshold: {{ .Values.startupProbe.successThreshold }}
             exec:
               command:
-                - "nc"
-                - "-nuzv"
-                - "127.0.0.1"
-                - "{{ .Values.windroseDedicatedServer.port }}"
+                {{- range .Values.probeCommand }}
+                - {{ . | quote }}
+                {{- end }}
           livenessProbe:
             initialDelaySeconds: {{ .Values.livenessProbe.initialDelaySeconds }}
             periodSeconds: {{ .Values.livenessProbe.periodSeconds }}
@@ -75,10 +79,9 @@ spec:
             successThreshold: {{ .Values.livenessProbe.successThreshold }}
             exec:
               command:
-                - "nc"
-                - "-nuzv"
-                - "127.0.0.1"
-                - "{{ .Values.windroseDedicatedServer.port }}"
+                {{- range .Values.probeCommand }}
+                - {{ . | quote }}
+                {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
@@ -90,6 +93,10 @@ spec:
             - name: secret
               mountPath: "/srv/windrose/secret"
               readOnly: true
+            # Supervisor state and the crash reporter's database: the root file system
+            # is read-only.
+            - name: tmp
+              mountPath: "/tmp"
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
@@ -103,6 +110,10 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       volumes:
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 64Mi
         - name: config
           configMap:
             name: {{ include "windrose.fullname" $ }}
