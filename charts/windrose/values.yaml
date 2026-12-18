@@ -36,6 +36,7 @@ podSecurityContext:
 
 securityContext:
   allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
   capabilities:
     drop: ["ALL"]
   seccompProfile:
@@ -64,25 +65,36 @@ tolerations: []
 
 affinity: {}
 
-# Windrose dedicated server startup is slow, so you might need to bump up periodSeconds and failureThreshold
-# if you see the startup probe failing.
+# Command of the startup and liveness probes. windrose-healthcheck succeeds once the server loaded the world
+# and listens on its port. It exists in images published since chart version 1.5.0. If you pin an older
+# image tag, use the probe of chart 1.4.0 instead:
+# probeCommand: ["nc", "-nuzv", "127.0.0.1", "28050"]
+probeCommand: ["windrose-healthcheck"]
+
+# World generation on the first start can be slow, so you might need to bump up periodSeconds and
+# failureThreshold if you see the startup probe failing.
+# The probe starts a Python process: keep timeoutSeconds generous, a failed liveness probe restarts the
+# server and disconnects the players.
 startupProbe:
   initialDelaySeconds: 0
   periodSeconds: 10
-  timeoutSeconds: 1
+  timeoutSeconds: 5
   failureThreshold: 100
   successThreshold: 1
 
 livenessProbe:
   initialDelaySeconds: 0
   periodSeconds: 10
-  timeoutSeconds: 1
+  timeoutSeconds: 5
   failureThreshold: 3
   successThreshold: 1
 
 windroseDedicatedServer:
   # Port for the Windrose Services.
   port: 28050
+  # Seconds the server gets to save the world and exit when the Pod stops. It is killed after that.
+  # terminationGracePeriodSeconds is set to this value plus 30 seconds.
+  shutdownTimeout: 60
   # Size of the volume the server uses for its saves directory.
   volumeStorageSize: "1Gi"
   # Storage class for the saves directory volume claim of each instance.
@@ -113,9 +125,9 @@ instances:
     # region is specified (for example, EU), the server will use that region exclusively.
     userSelectedRegion: ""
     # ID of the world the server should load, matching a world directory name in
-    # R5/Saved/SaveProfiles/Default/RocksDB_v2/<game_version>/Worlds on the server volume.
-    # Set this to switch to another world, e.g. an imported save game. If left empty, the server
-    # keeps loading the world it used before or generates a new one on first start.
+    # R5/Saved/SaveProfiles/Default/RocksDB_v2_Backups/Worlds on the server volume.
+    # Set this to switch to another world. If left empty, the server keeps loading the world it
+    # used before (or a world imported with windrose-import), or generates a new one on first start.
     worldIslandId: ""
     # If "true", the server automatically loads the latest backup if the world save is broken.
     # Use the quoted strings "true" or "false"; if left empty, the server keeps its current setting.

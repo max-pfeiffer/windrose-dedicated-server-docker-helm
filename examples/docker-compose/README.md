@@ -34,57 +34,33 @@ which is a simple script you can add as a daily job to your `/etc/crontab`. That
 up to date. 
 
 ## Transferring a local save game to the server
+Quit the game through its menu. Then, in the folder
+`%LOCALAPPDATA%\R5\Saved\SaveProfiles\<profile>\RocksDB_v2_Backups\Worlds\<world id>\`, copy the world's backup
+archive into the container and import it with `windrose-import` (works in PowerShell too):
+```shell
+docker compose cp 1EDB437B925C493C86998DADB3D5CA90_0.10.0_Latest.zip windrose-server:/tmp/
+docker compose exec windrose-server windrose-import --restart /tmp/1EDB437B925C493C86998DADB3D5CA90_0.10.0_Latest.zip
+```
+The server restarts (`restart: unless-stopped`) and loads the imported world from then on. See
+[Importing a save game](../../README.md#importing-a-save-game) for the details: finding the world, game versions,
+backups, switching back.
+
+### By hand, with the file manager
 The compose stack shares the save-game volume (`windrose-save-dir`, mounted at `/srv/windrose/R5/Saved`) between the
 Windrose server and a [file-manager](https://hub.docker.com/r/pfeiffermax/file-manager) web application, which serves
 that directory on port 8080 without authentication (`FILES_ROOT: /srv/windrose/R5/Saved`, `AUTH_METHOD: none`). All
-paths shown in the file manager are relative to `R5/Saved`.
+paths shown in the file manager are relative to `R5/Saved`. `windrose-import` does the same, but checks the archive
+first and backs up a world it replaces.
 
-Since game update 0.10.0.5.120, `RocksDB_v2` is the runtime save folder (the
-[official guide](https://playwindrose.com/dedicated-server-guide/#wsg-faq-transfer) says "DO NOT TOUCH IT") and your
-actual, transferable saves live in `RocksDB_v2_Backups`. The steps below cover this `RocksDB_v2_Backups` method for the
-Steam game client.
+1. Quit the game, and stop the server: `docker compose stop windrose-server` (the file manager keeps running).
+2. Open `http://<your-docker-host>:8080` and go to `SaveProfiles/Default/RocksDB_v2_Backups/Worlds/` (there is no game
+   version folder at this level). Create a folder named exactly like the world ID and upload the
+   `<world id>_<game version>_Latest.zip` into it. **Do not extract it**: the server loads the world from the archive
+   and ignores an extracted folder.
+3. Fix the file ownership (the file manager runs as root, the server as UID 10001): `docker compose up init-container`
+4. Set `WORLD_ISLAND_ID` in [compose.yaml](compose.yaml) to the world ID, unless it is the only world on the volume.
+   The server keeps loading that world even if you remove the variable later.
+5. Start the server: `docker compose up -d`
 
-1. **Shut both sides down.** Close the game client on your PC, and stop the server container (the official guide
-   insists both are fully stopped before transferring):
-   ```shell
-   docker compose stop windrose-server   # file-manager keeps running
-   ```
-2. **Locate the save on your gaming PC.** Press Win+R and open:
-   ```
-   %localappdata%\R5\Saved\SaveProfiles\<YourSteamID>\RocksDB_v2_Backups\<GameVersion>\Worlds\
-   ```
-   Inside you find one folder per world backup, named by world ID. If there are several backups of the same world,
-   take the `_Latest` one. Zip the entire world folder (right-click → "Compress to ZIP file") so the folder itself is
-   inside the archive — do **not** rename it, the database relies on those IDs.
-3. **Upload via the file manager.** Open `http://<your-docker-host>:8080` in a browser and navigate to:
-   ```
-   SaveProfiles/Default/RocksDB_v2_Backups/<GameVersion>/Worlds/
-   ```
-   Create any missing directories along the way. `<GameVersion>` (e.g. `0.10.0`) must match the server's version — you
-   can check the existing directory name under `SaveProfiles/Default/RocksDB_v2/` for the exact value; client and
-   server versions must match or the guide warns of bugs. Then drag-and-drop the zip into `Worlds/`, extract it there
-   with the file manager's archive-extraction feature, and delete the zip. Verify the result is
-   `Worlds/<WorldID>/<database files>`, not a double-nested folder.
-4. **Fix file ownership.** The file-manager container runs as root, so the uploaded files are root-owned, while the
-   game server runs as unprivileged UID 10001. Re-run the init container to chown the volume:
-   ```shell
-   docker compose up init-container
-   ```
-5. **Point the server at the world.** In [compose.yaml](compose.yaml), uncomment `WORLD_ISLAND_ID` and set it to the
-   exact name of the folder you uploaded:
-   ```yaml
-   WORLD_ISLAND_ID: "<WorldID>"
-   ```
-   This is the containerized equivalent of the guide's "set `WorldIslandId` in `ServerDescription.json`" step — the
-   container entrypoint writes it into that file on startup. The ID is also persisted on the volume, so the server
-   keeps loading this world on future starts even if you later remove the variable.
-6. **Start and verify:**
-   ```shell
-   docker compose up -d
-   docker compose logs -f windrose-server
-   ```
-
-Related option: the image also supports `AUTO_LOAD_LATEST_BACKUP_IF_HAS_BROKEN: "true"`, which tells the server to
-restore broken save files from backups on launch — useful insurance when working with transferred backups, but not
-required by the guide's procedure.
+Do not upload a world from a newer game version than the server's: the server deletes it.
 

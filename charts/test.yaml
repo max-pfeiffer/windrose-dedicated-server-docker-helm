@@ -1,0 +1,40 @@
+image:
+  pullPolicy: Always
+resources:
+  limits:
+    cpu: 2
+    memory: 8Gi
+  requests:
+    cpu: 1
+    memory: 6Gi
+startupProbe:
+  periodSeconds: 10
+  failureThreshold: 500
+windroseDedicatedServer:
+  port: 28051
+  existingSecret: ""
+
+instances:
+    # Name of your server. Helpful if invite codes look similar
+  - name: "Atlantis"
+    # Server password
+    password: "supersecret"
+    # Invite code to find your server. 0-9, a-z and A-Z symbols are allowed. Should contain at least 6 symbols.
+    # Case sensitive.
+    inviteCode: ""
+    # Maximum number of simultaneous players on your server.
+    maxPlayerCount: "4"
+    # Specifies the region for the Connection Service. Supported options: SEA, CIS, EU (EU covers both EU & NA).
+    # If left empty, the server will automatically detect and select the optimal region based on latency. If desired
+    # region is specified (for example, EU), the server will use that region exclusively.
+    userSelectedRegion: "EU"
+    # Service configuration for this instance
+    worldIslandId: "10D004BB976E47F88EAC350D3C52A15C"
+    service:
+      type: LoadBalancer
+      externalTrafficPolicy: Cluster
+      metadata:
+        labels:
+          exposure: external
+        annotations:
+          "lbipam.cilium.io/ips": "192.168.20.83"

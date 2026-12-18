@@ -6,10 +6,13 @@ from unittest.mock import MagicMock
 import pytest
 import requests
 from build.utils import (
+    OfficialImage,
     create_tag,
+    get_containerfile,
     get_context,
     get_docker_hub_tags,
     get_image_reference,
+    get_official_image,
     get_official_image_build_tag,
     get_podman_client,
     get_windrose_build_id,
@@ -36,14 +39,29 @@ def test_get_context_returns_path() -> None:
     assert isinstance(result, Path)
 
 
-def test_get_context_points_to_build_directory() -> None:
-    """Verify that ``get_context`` resolves to the ``build`` directory.
+def test_get_context_points_to_repository_root() -> None:
+    """Verify that ``get_context`` resolves to the repository root.
+
+    The image needs the Python project from there; .containerignore keeps the
+    rest out of the build context.
 
     :return: None
     :rtype: None
     """
     result: Path = get_context()
-    assert result.name == "build"
+    assert (result / "pyproject.toml").is_file()
+    assert (result / ".containerignore").is_file()
+
+
+def test_get_containerfile() -> None:
+    """Verify that ``get_containerfile`` returns the Containerfile in ``build``.
+
+    :return: None
+    :rtype: None
+    """
+    result: Path = get_containerfile()
+    assert result.is_file()
+    assert result == get_context() / "build" / "Containerfile"
 
 
 def test_get_context_is_absolute() -> None:
@@ -345,6 +363,27 @@ def test_get_official_image_build_tag(mocker: MockerFixture) -> None:
     result: str = get_official_image_build_tag()
 
     assert result == FAKE_BUILD_TAG
+
+
+def test_get_official_image(mocker: MockerFixture) -> None:
+    """Verify that tag and digest of the latest build are returned.
+
+    :param mocker: pytest-mock fixture providing patching helpers.
+    :type mocker: pytest_mock.MockerFixture
+    :return: None
+    :rtype: None
+    """
+    mocker.patch(
+        "build.utils.get_docker_hub_tags",
+        return_value=_OFFICIAL_IMAGE_TAGS,
+    )
+
+    result: OfficialImage = get_official_image()
+
+    assert result == OfficialImage(tag=FAKE_BUILD_TAG, digest=FAKE_DIGEST)
+    assert result.reference == (
+        f"docker.io/windroseserver/windroseserver:{FAKE_BUILD_TAG}@{FAKE_DIGEST}"
+    )
 
 
 def test_get_official_image_build_tag_picks_most_recent(

@@ -1,167 +1,229 @@
 """Tests running a container from the built image.
 
-The tests only wait for the configuration phase of the entrypoint (start.sh
-runs update_server_description.py before it starts the game server), so they
-never wait for the slow Wine/world-generation startup of the actual server.
+The native Linux server starts within a minute, so these tests run the real
+server: they wait for ``windrose-healthcheck``, restart the container and stop it.
+The server registers with the Windrose connection service, so they need internet
+access.
 """
 
 import json
 import re
+import subprocess
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
+from pathlib import Path
 from typing import Any
 
 import pytest
-from build.scripts.update_server_description import get_game_version
 from python_on_whales import Container, DockerClient
+from python_on_whales.exceptions import DockerException
 
 from tests.conftest import PublishedImage
 
 pytestmark = pytest.mark.slow
 
-SERVER_DESCRIPTION_PATH: str = "/srv/windrose/R5/ServerDescription.json"
+SERVER_DESCRIPTION_PATH: str = "/srv/windrose/R5/Saved/ServerDescription.json"
 PERSISTENT_SERVER_ID_PATH: str = "/srv/windrose/R5/Saved/persistent_server_id"
 WORLD_ISLAND_ID_PATH: str = "/srv/windrose/R5/Saved/world_island_id"
-WORLDS_PATH_TEMPLATE: str = (
-    "/srv/windrose/R5/Saved/SaveProfiles/Default/RocksDB_v2/{game_version}/Worlds"
+WORLD_BACKUPS_PATH: str = (
+    "/srv/windrose/R5/Saved/SaveProfiles/Default/RocksDB_v2_Backups/Worlds"
 )
-CONFIG_PHASE_FINISHED_LOG_LINE: str = "ServerDescription.json modified"
-CONFIG_PHASE_TIMEOUT: float = 180.0
-FIRST_WORLD_ISLAND_ID: str = "AAAA37B925C493C86998DADB3D5CA90A"
-SECOND_WORLD_ISLAND_ID: str = "BBBB37B925C493C86998DADB3D5CA90B"
+HEALTHY_TIMEOUT: float = 300.0
+PASSWORD: str = "SeCrEtPw42"
+PORT: int = 28050
 
 
 @pytest.fixture()
-def container(
+def run_server(
     podman_client: DockerClient, published_image: PublishedImage
-) -> Generator[Container, Any]:
-    """Run a container from the built image with the default entrypoint.
+) -> Generator[Callable[[], Container], Any]:
+    """Return a function that runs a server container; all are removed afterwards.
+
+    The containers run with direct connection and a password, on a read-only root
+    file system.
 
     :param podman_client:
     :param published_image:
     :return:
     """
-    container: Container = podman_client.container.run(
-        published_image.image_reference_latest, detach=True
-    )
-    yield container
-    podman_client.container.remove(container, force=True, volumes=True)
+    containers: list[Container] = []
+
+    def run() -> Container:
+        container: Container = podman_client.container.run(
+            published_image.image_reference_latest,
+            detach=True,
+            envs={
+                "SERVER_NAME": "Test",
+                "PASSWORD": PASSWORD,
+                "USE_DIRECT_CONNECTION": "true",
+                "DIRECT_CONNECTION_SERVER_PORT": str(PORT),
+            },
+            read_only=True,
+        )
+        containers.append(container)
+        return container
+
+    yield run
+    for container in containers:
+        podman_client.container.remove(container, force=True, volumes=True)
 
 
-def wait_for_config_phase(
-    podman_client: DockerClient, container: Container, start_count: int
-) -> None:
-    """Wait until start.sh finished updating ServerDescription.json.
+@pytest.fixture()
+def container(run_server: Callable[[], Container]) -> Container:
+    """Run a server container.
 
-    Container logs are preserved across restarts, so the log line appears once
-    per container start.
+    :param run_server:
+    :return:
+    """
+    return run_server()
+
+
+def wait_until_healthy(podman_client: DockerClient, container: Container) -> None:
+    """Wait until windrose-healthcheck succeeds in the container.
 
     :param podman_client:
     :param container:
-    :param start_count: number of container starts to wait for
     :return:
     """
-    deadline: float = time.monotonic() + CONFIG_PHASE_TIMEOUT
+    deadline: float = time.monotonic() + HEALTHY_TIMEOUT
     while time.monotonic() < deadline:
-        logs: str = podman_client.container.logs(container)
-        if logs.count(CONFIG_PHASE_FINISHED_LOG_LINE) >= start_count:
+        try:
+            podman_client.container.execute(container, ["windrose-healthcheck"])
             return
-        time.sleep(1)
+        except DockerException:
+            time.sleep(2)
     pytest.fail(
-        f"Container did not finish the configuration phase {start_count} "
-        f"time(s) within {CONFIG_PHASE_TIMEOUT} seconds"
+        f"Container did not get healthy within {HEALTHY_TIMEOUT} seconds:\n"
+        f"{podman_client.container.logs(container)}"
     )
 
 
-def read_container_file(
-    podman_client: DockerClient, container: Container, path: str
-) -> str:
-    """Read a file from the running container.
-
-    :param podman_client:
-    :param container:
-    :param path:
-    :return:
-    """
-    return str(podman_client.container.execute(container, ["cat", path]))
-
-
-def read_server_description(podman_client: DockerClient, container: Container) -> dict:
-    """Read and parse ServerDescription.json from the running container.
+def read_persistent(podman_client: DockerClient, container: Container) -> dict:
+    """Read the persistent section of ServerDescription.json from the volume.
 
     :param podman_client:
     :param container:
     :return:
     """
-    return json.loads(
-        read_container_file(podman_client, container, SERVER_DESCRIPTION_PATH)
+    text = str(
+        podman_client.container.execute(container, ["cat", SERVER_DESCRIPTION_PATH])
+    )
+    return json.loads(text)["ServerDescription_Persistent"]
+
+
+def test_server_lifecycle(podman_client: DockerClient, container: Container) -> None:
+    """Start, restart and stop the real server.
+
+    - it gets healthy, listening on the direct connection port;
+    - the password never shows up in the container log;
+    - server ID, invite code and world survive a restart;
+    - a stop is graceful: the server saves and the container exits with 0.
+
+    :param podman_client:
+    :param container:
+    :return:
+    """
+    wait_until_healthy(podman_client, container)
+    first = read_persistent(podman_client, container)
+
+    assert re.fullmatch(r"[0-9A-F]{32}", first["PersistentServerId"])
+    assert (
+        str(
+            podman_client.container.execute(
+                container, ["cat", PERSISTENT_SERVER_ID_PATH]
+            )
+        ).strip()
+        == first["PersistentServerId"]
+    )
+    assert first["InviteCode"]
+    assert first["WorldIslandId"]
+    assert first["IsPasswordProtected"] is True
+    assert first["DirectConnectionServerPort"] == PORT
+    logs: str = podman_client.container.logs(container)
+    assert "[supervisor] Server is ready" in logs
+    assert PASSWORD not in logs
+
+    podman_client.container.restart(container, time=60)
+    wait_until_healthy(podman_client, container)
+    second = read_persistent(podman_client, container)
+
+    for key in ("PersistentServerId", "InviteCode", "WorldIslandId"):
+        assert second[key] == first[key]
+    assert (
+        str(
+            podman_client.container.execute(container, ["cat", WORLD_ISLAND_ID_PATH])
+        ).strip()
+        == first["WorldIslandId"]
     )
 
+    podman_client.container.stop(container, time=60)
+    container.reload()
+    logs = podman_client.container.logs(container)
+    assert container.state.exit_code == 0, logs
+    assert "SaveBackupsSync" in logs
+    assert "the world was saved" in logs
 
-def test_persistent_ids_survive_container_restarts(
-    podman_client: DockerClient, container: Container
+
+def test_import_world(
+    podman_client: DockerClient,
+    podman_connection: str | None,
+    run_server: Callable[[], Container],
+    tmp_path: Path,
 ) -> None:
-    """Test that PersistentServerId and WorldIslandId persist across restarts.
+    """Import a world from another server, as from the game client.
+
+    The client and the server store worlds the same way, so the world's
+    ``_Latest.zip`` from a second server stands in for the client's. The import goes
+    through standard input, as documented for ``kubectl exec -i``; ``--restart``
+    stops the server, and at the next start it loads the imported world.
 
     :param podman_client:
-    :param container:
+    :param podman_connection:
+    :param run_server:
+    :param tmp_path:
     :return:
     """
-    # First start: a new PersistentServerId is generated and persisted.
-    wait_for_config_phase(podman_client, container, start_count=1)
-    server_description: dict = read_server_description(podman_client, container)
-    persistent_server_id: str = server_description["ServerDescription_Persistent"][
-        "PersistentServerId"
-    ]
+    source = run_server()
+    target = run_server()
+    wait_until_healthy(podman_client, source)
+    wait_until_healthy(podman_client, target)
+    world = read_persistent(podman_client, source)["WorldIslandId"]
+    assert read_persistent(podman_client, target)["WorldIslandId"] != world
 
-    assert re.fullmatch(r"[0-9A-F]{32}", persistent_server_id)
+    # Stopping saves the world's newest backup.
+    podman_client.container.stop(source, time=60)
+    podman_client.copy((source, f"{WORLD_BACKUPS_PATH}/{world}"), tmp_path)
+    (archive,) = (tmp_path / world).glob(f"{world}_*_Latest.zip")
+
+    command = ["podman"]
+    if podman_connection:
+        command += ["--connection", podman_connection]
+    command += ["exec", "-i", target.id, "windrose-import", "--restart"]
+    command += ["--name", archive.name]
+    with archive.open("rb") as stdin:
+        completed = subprocess.run(
+            command, stdin=stdin, capture_output=True, text=True, check=False
+        )
+    assert completed.returncode == 0, completed.stderr
+    assert f"Staged world {world}" in completed.stdout
+
+    # The supervisor stops the server gracefully, and the container exits with 0.
+    deadline: float = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        target.reload()
+        if not target.state.running:
+            break
+        time.sleep(1)
+    assert target.state.exit_code == 0, podman_client.container.logs(target)
+
+    podman_client.container.start(target)
+    wait_until_healthy(podman_client, target)
+    logs: str = podman_client.container.logs(target)
+    assert f"Imported world {world}" in logs
+    assert read_persistent(podman_client, target)["WorldIslandId"] == world
     assert (
-        read_container_file(podman_client, container, PERSISTENT_SERVER_ID_PATH).strip()
-        == persistent_server_id
-    )
-
-    # Simulate the world the server generates on its first start.
-    game_version: str = get_game_version(server_description)
-    worlds_path: str = WORLDS_PATH_TEMPLATE.format(game_version=game_version)
-    podman_client.container.execute(
-        container, ["mkdir", "-p", f"{worlds_path}/{FIRST_WORLD_ISLAND_ID}"]
-    )
-
-    # Second start: the PersistentServerId is reused and the WorldIslandId is
-    # pinned to the single existing world and persisted.
-    podman_client.container.restart(container, time=1)
-    wait_for_config_phase(podman_client, container, start_count=2)
-    server_description = read_server_description(podman_client, container)
-
-    assert (
-        server_description["ServerDescription_Persistent"]["PersistentServerId"]
-        == persistent_server_id
-    )
-    assert (
-        server_description["ServerDescription_Persistent"]["WorldIslandId"]
-        == FIRST_WORLD_ISLAND_ID
-    )
-    assert (
-        read_container_file(podman_client, container, WORLD_ISLAND_ID_PATH).strip()
-        == FIRST_WORLD_ISLAND_ID
-    )
-
-    # Simulate an additional world, e.g. an imported save game.
-    podman_client.container.execute(
-        container, ["mkdir", "-p", f"{worlds_path}/{SECOND_WORLD_ISLAND_ID}"]
-    )
-
-    # Third start: with multiple worlds the persisted WorldIslandId must win,
-    # so the server keeps loading the same world.
-    podman_client.container.restart(container, time=1)
-    wait_for_config_phase(podman_client, container, start_count=3)
-    server_description = read_server_description(podman_client, container)
-
-    assert (
-        server_description["ServerDescription_Persistent"]["PersistentServerId"]
-        == persistent_server_id
-    )
-    assert (
-        server_description["ServerDescription_Persistent"]["WorldIslandId"]
-        == FIRST_WORLD_ISLAND_ID
+        str(
+            podman_client.container.execute(target, ["cat", WORLD_ISLAND_ID_PATH])
+        ).strip()
+        == world
     )

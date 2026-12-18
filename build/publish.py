@@ -6,9 +6,11 @@ import click
 from python_on_whales import DockerClient
 
 from build.utils import (
+    OfficialImage,
+    get_containerfile,
     get_context,
     get_image_reference,
-    get_official_image_build_tag,
+    get_official_image,
     get_podman_client,
     tag_exists,
 )
@@ -52,7 +54,8 @@ def main(
     context: Path = get_context()
 
     click.echo("Checking build tag of the official Windrose server image...")
-    current_windrose_server_build_tag: str = get_official_image_build_tag()
+    official_image: OfficialImage = get_official_image()
+    current_windrose_server_build_tag: str = official_image.tag
     click.echo(
         f"Current Windrose server build tag: {current_windrose_server_build_tag}"
     )
@@ -80,11 +83,17 @@ def main(
         # Podman has no --push flag on build, so build and push separately.
         # stream_logs=True keeps python_on_whales from inspecting buildx
         # builders, which Podman's buildx compatibility alias does not provide.
+        # The official image is pinned by digest: the image tagged with this
+        # build tag contains exactly that build, even if latest moves meanwhile.
         build_log_stream = podman_client.buildx.build(
             context_path=context,
-            file=context / "Containerfile",
+            file=get_containerfile(),
             tags=[image_reference_version, image_reference_latest],
             platforms=["linux/amd64"],
+            build_args={
+                "WINDROSE_SERVER_IMAGE": official_image.reference,
+                "WINDROSE_SERVER_VERSION": official_image.tag,
+            },
             stream_logs=True,
         )
         for log_line in build_log_stream:

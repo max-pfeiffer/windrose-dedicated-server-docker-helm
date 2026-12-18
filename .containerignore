@@ -1,0 +1,8 @@
+# Build context = repository root (build/Containerfile), but only the Python
+# project's own files go in. podman does not support "!src/**/*.py" below an
+# ignored directory: a subpackage needs its own line here.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src/windrose_server/*.py

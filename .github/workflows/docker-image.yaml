@@ -25,11 +25,11 @@ jobs:
         uses: ./.github/actions/setup-environment
       - name: Install dependencies
         run: |
-          uv sync --frozen --no-dev
+          uv sync --frozen --no-dev --group publish
       - name: Build image with Podman and publish it to Docker Hub
         env:
           DOCKER_HUB_USERNAME: ${{ secrets.DOCKER_HUB_USERNAME }}
           DOCKER_HUB_TOKEN: ${{ secrets.DOCKER_HUB_TOKEN }}
           PUBLISH_MANUALLY: ${{ inputs.PUBLISH_MANUALLY }}
         run: |
-          uv run --no-dev python -m build.publish
+          uv run --frozen --no-dev --group publish python -m build.publish
