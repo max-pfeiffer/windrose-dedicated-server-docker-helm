@@ -63,6 +63,25 @@ class ServerPaths:
         """Return the RocksDB save profile of the dedicated server."""
         return self.saved_dir / "SaveProfiles" / "Default"
 
+    @property
+    def world_backups_dir(self) -> Path:
+        """Return ``RocksDB_v2_Backups/Worlds``: the worlds the server loads.
+
+        One folder per world, ``<id>/<id>_<game version>_Latest.zip``: at every start
+        the server restores ``RocksDB_v2`` from these archives (``SaveWorkflow.md``).
+        """
+        return self.save_profile_dir / "RocksDB_v2_Backups" / "Worlds"
+
+    @property
+    def import_dir(self) -> Path:
+        """Return the directory of a staged world import (``windrose-import``)."""
+        return self.saved_dir / "Import"
+
+    @property
+    def backups_dir(self) -> Path:
+        """Return the directory of the backups taken before an import."""
+        return self.saved_dir / "Backups"
+
 
 @dataclass(frozen=True)
 class RuntimePaths:
@@ -79,6 +98,11 @@ class RuntimePaths:
     def state_file(self) -> Path:
         """Return the supervisor's state (PID, readiness, port) for health checks."""
         return self.runtime_dir / "windrose-server.json"
+
+    @property
+    def supervisor_pid_file(self) -> Path:
+        """Return the supervisor's PID, for ``windrose-import --restart``."""
+        return self.runtime_dir / "windrose-supervisor.pid"
 
     @property
     def stopping_marker(self) -> Path:

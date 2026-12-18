@@ -1,6 +1,8 @@
 """Tests for the supervisor, run against tests/fake_server.py."""
 
+import io
 import json
+import logging
 import os
 import signal
 import subprocess
@@ -427,3 +429,50 @@ def test_ready_note_never_touches_a_half_written_description(
     assert supervisor._invite_code_note() == ""
     assert path.read_text(encoding="utf-8") == '{"Version": 1, "ServerDesc'
     assert list(path.parent.glob("*.invalid-*")) == []
+
+
+def test_staged_import_is_applied_before_start(
+    harness: Harness,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """windrose-import stages a world; the next start installs and loads it."""
+    monkeypatch.setattr(logging.getLogger("windrose_server"), "propagate", True)
+    caplog.set_level(logging.INFO, logger="windrose_server")
+    from tests.test_save_import import WORLD, backup_bytes, latest
+    from windrose_server.save_import import stage
+
+    paths = ServerPaths(harness.server_dir)
+    stage(io.BytesIO(backup_bytes()), paths.import_dir, name=latest())
+    supervisor = harness.supervisor(ServerConfig())
+    thread, result = run_in_thread(supervisor)
+    wait_until_ready(harness)
+    assert RuntimePaths(harness.runtime_dir).supervisor_pid_file.read_text() == str(
+        os.getpid()
+    )
+    supervisor.request_stop()
+    thread.join(TIMEOUT)
+
+    assert result == [0]
+    assert harness.description()["ServerDescription_Persistent"]["WorldIslandId"] == (
+        WORLD
+    )
+    assert (paths.world_backups_dir / WORLD / latest()).is_file()
+    assert f"Imported world {WORLD} 'Archipelago'" in caplog.text
+
+
+def test_failed_import_exits_64_once(harness: Harness) -> None:
+    """An import that cannot be applied is set aside; the world stays unchanged."""
+    from tests.test_save_import import backup_bytes, latest
+    from windrose_server.save_import import stage
+
+    paths = ServerPaths(harness.server_dir)
+    stage(io.BytesIO(backup_bytes()), paths.import_dir, name=latest(version="9.0.0"))
+    supervisor = harness.supervisor(
+        ServerConfig(), WINDROSE_SERVER_VERSION="0.10.0.9.32-22d39a16"
+    )
+
+    with pytest.raises(ConfigError, match=r"cannot import the world: .*would delete"):
+        supervisor.run()
+    assert [p.name for p in paths.import_dir.glob("failed-*.zip")]
+    assert not (paths.import_dir / "pending.zip").exists()

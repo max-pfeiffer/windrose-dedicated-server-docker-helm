@@ -15,6 +15,7 @@ dependencies = []
 [project.scripts]
 windrose-server = "windrose_server.supervisor:main"
 windrose-healthcheck = "windrose_server.health:main"
+windrose-import = "windrose_server.save_import:main"
 
 [build-system]
 requires = ["uv_build>=0.11.19,<0.12"]

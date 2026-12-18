@@ -38,6 +38,14 @@ from windrose_server.health import ServerState
 from windrose_server.housekeeping import delete_old_logs, log_file_name
 from windrose_server.logfollow import LogFollower, redact
 from windrose_server.paths import DEFAULT_SERVER_DIR, RuntimePaths, ServerPaths
+from windrose_server.save_import import (
+    ImportBusyError,
+    IncompleteImportError,
+    SaveImportError,
+    apply_pending,
+    server_save_version,
+    set_aside,
+)
 from windrose_server.server_description import (
     PERSISTENT,
     ServerDescription,
@@ -158,6 +166,8 @@ class Supervisor:
         runtime.stopping_marker.unlink(missing_ok=True)
         runtime.state_file.unlink(missing_ok=True)
         runtime.sentry_dir.mkdir(mode=0o700, exist_ok=True)
+        # For windrose-import --restart.
+        runtime.supervisor_pid_file.write_text(str(os.getpid()), encoding="ascii")
 
         saved = self.paths.saved_dir
         try:
@@ -185,6 +195,52 @@ class Supervisor:
             return
         if deleted:
             logger.info("Deleted %d old log files", deleted)
+
+    def apply_import(self) -> None:
+        """Install a world staged by ``windrose-import`` before the server starts.
+
+        A failed import is moved aside and stops the container once: the next start
+        runs the current world, and nothing pending can replace it later.
+        """
+        now = self.now()
+        try:
+            applied = apply_pending(
+                self.paths,
+                server_save_version(self.env, self.paths),
+                now,
+                self.config.world_island_id_file or self.paths.world_island_id_file,
+            )
+        except ImportBusyError:
+            logger.warning(
+                "WARNING: an import is being uploaded right now: it is applied at the "
+                "next start"
+            )
+            return
+        except IncompleteImportError as error:
+            raise ConfigError(f"cannot import the world: {error}") from error
+        except (SaveImportError, OSError) as error:
+            try:
+                failed = set_aside(self.paths.import_dir, now)
+            except OSError:
+                failed = None
+            raise ConfigError(
+                f"cannot import the world: {error}. The current world is unchanged"
+                + (f"; the import was moved to {failed}" if failed else "")
+            ) from error
+        if applied is None:
+            return
+        logger.info("Imported %s", applied.archive.describe())
+        if applied.backup is not None:
+            logger.info("The world's previous files are in %s", applied.backup)
+        if (
+            self.config.world_island_id
+            and self.config.world_island_id.upper() != applied.archive.world_id
+        ):
+            logger.warning(
+                "WARNING: WORLD_ISLAND_ID is set to %s: the server loads that world, "
+                "not the imported one",
+                self.config.world_island_id,
+            )
 
     def configure_server(self) -> ServerDescription:
         """Write ServerDescription.json and log what the server will run with."""
@@ -218,6 +274,7 @@ class Supervisor:
         """Configure, start and supervise the server; return the exit status."""
         self.prepare()
         self.housekeeping()
+        self.apply_import()
         self.description = self.configure_server()
         if self.stop_requested.is_set():
             logger.info("Stop requested before the server started, exiting")
@@ -376,6 +433,8 @@ def main(env: Mapping[str, str] | None = None) -> int:
     except ConfigError as error:
         logger.error("ERROR: %s", error)
         return EXIT_CONFIG_ERROR
+    finally:
+        supervisor.runtime.supervisor_pid_file.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

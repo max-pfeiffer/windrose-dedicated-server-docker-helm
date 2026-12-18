@@ -125,9 +125,9 @@ instances:
     # region is specified (for example, EU), the server will use that region exclusively.
     userSelectedRegion: ""
     # ID of the world the server should load, matching a world directory name in
-    # R5/Saved/SaveProfiles/Default/RocksDB_v2/<game_version>/Worlds on the server volume.
-    # Set this to switch to another world, e.g. an imported save game. If left empty, the server
-    # keeps loading the world it used before or generates a new one on first start.
+    # R5/Saved/SaveProfiles/Default/RocksDB_v2_Backups/Worlds on the server volume.
+    # Set this to switch to another world. If left empty, the server keeps loading the world it
+    # used before (or a world imported with windrose-import), or generates a new one on first start.
     worldIslandId: ""
     # If "true", the server automatically loads the latest backup if the world save is broken.
     # Use the quoted strings "true" or "false"; if left empty, the server keeps its current setting.

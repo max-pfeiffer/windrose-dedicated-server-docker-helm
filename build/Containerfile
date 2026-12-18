@@ -83,7 +83,7 @@ RUN install -d -o windrose -g windrose -m 0755 /srv/windrose/R5/Saved
 # Smallest and most often changed layer last.
 COPY --from=python-build /opt/venv /opt/venv
 ENV PATH=/opt/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-RUN python3 -B -c 'import windrose_server.supervisor, windrose_server.health'
+RUN python3 -B -c 'import windrose_server.supervisor, windrose_server.health, windrose_server.save_import'
 
 USER 10001
 WORKDIR /srv/windrose
@@ -102,3 +102,5 @@ LABEL org.opencontainers.image.title="Windrose dedicated server" \
       org.opencontainers.image.source="https://github.com/max-pfeiffer/windrose-dedicated-server-docker-helm" \
       windrose.server.image="${WINDROSE_SERVER_IMAGE}" \
       windrose.server.version="${WINDROSE_SERVER_VERSION}"
+# windrose-import refuses worlds of a newer game version: the server would delete them.
+ENV WINDROSE_SERVER_VERSION="${WINDROSE_SERVER_VERSION}"

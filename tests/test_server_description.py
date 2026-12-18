@@ -38,9 +38,9 @@ def add_world(paths: ServerPaths, world: str, backup_only: bool = False) -> None
         (paths.save_profile_dir / "RocksDB_v2" / "0.10.0" / "Worlds" / world).mkdir(
             parents=True
         )
-    (paths.save_profile_dir / "RocksDB_v2_Backups" / "Worlds" / world).mkdir(
-        parents=True
-    )
+    backups = paths.save_profile_dir / "RocksDB_v2_Backups" / "Worlds" / world
+    backups.mkdir(parents=True)
+    (backups / f"{world}_0.10.0_Latest.zip").touch()
 
 
 def written(paths: ServerPaths) -> dict:
@@ -209,12 +209,36 @@ def test_worlds_deleted(paths: ServerPaths) -> None:
 
 
 def test_find_worlds(paths: ServerPaths) -> None:
-    """Worlds count in the game-version folders and in the backups."""
+    """Only worlds with the backup the server loads count."""
     add_world(paths, WORLD_A)
     add_world(paths, WORLD_B, backup_only=True)
-    (paths.save_profile_dir / "RocksDB_v2_Backups" / "Worlds" / "file.zip").touch()
+    worlds = paths.save_profile_dir / "RocksDB_v2_Backups" / "Worlds"
+    (worlds / "file.zip").touch()
+    # Left behind when the server deletes a world: it would create a new one.
+    runtime_only = "C" * 32
+    (paths.save_profile_dir / "RocksDB_v2" / "0.10.0" / "Worlds" / runtime_only).mkdir()
+    # Only an older backup, a broken one, or one of another world.
+    for world, name in [
+        ("D" * 32, f"{'D' * 32}_0.10.0_2026.12.18-14.00.00.zip"),
+        ("E" * 32, f"Broken-{'E' * 32}_0.10.0_Latest.zip"),
+        ("F" * 32, f"{'A' * 32}_0.10.0_Latest.zip"),
+    ]:
+        (worlds / world).mkdir()
+        (worlds / world / name).touch()
+
     assert find_worlds(paths.save_profile_dir) == [WORLD_A, WORLD_B]
     assert find_worlds(paths.saved_dir / "missing") == []
+
+
+def test_find_worlds_legacy_layout(paths: ServerPaths) -> None:
+    """Worlds up to 0.10.0.4 count while the server still migrates them."""
+    legacy = paths.save_profile_dir / "RocksDB" / "0.10.0" / "Worlds" / WORLD_A
+    legacy.mkdir(parents=True)
+    assert find_worlds(paths.save_profile_dir) == [WORLD_A]
+
+    # Once there are current backups, the server ignores the legacy saves.
+    add_world(paths, WORLD_B, backup_only=True)
+    assert find_worlds(paths.save_profile_dir) == [WORLD_B]
 
 
 @pytest.mark.parametrize(

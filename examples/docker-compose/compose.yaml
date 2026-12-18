@@ -20,6 +20,9 @@ services:
     # The server saves the world when it stops. Give it time before it is killed
     # (WINDROSE_SHUTDOWN_TIMEOUT, default 60 s, plus a margin).
     stop_grace_period: 90s
+    # Restarts after a crash, and after "windrose-import --restart", which stops the
+    # server with exit code 0 to install an imported world.
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "windrose-healthcheck"]
       interval: 30s
@@ -33,8 +36,8 @@ services:
       USER_SELECTED_REGION: "EU"
       USE_DIRECT_CONNECTION: "true"
       DIRECT_CONNECTION_SERVER_PORT: "28050"
-      # Set this to switch to another world, e.g. an imported save game. It needs to match a world
-      # directory name in R5/Saved/SaveProfiles/Default/RocksDB_v2/<game_version>/Worlds on the volume.
+      # Set this to switch to another world on the volume, by its ID (a directory name in
+      # R5/Saved/SaveProfiles/Default/RocksDB_v2_Backups/Worlds). Imported worlds are loaded without it.
       # WORLD_ISLAND_ID: "1EDB437B925C493C86998DADB3D5CA90"
     ports:
       - "28050:28050/tcp"

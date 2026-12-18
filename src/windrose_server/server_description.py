@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -21,6 +22,13 @@ from windrose_server.config import ConfigError, ServerConfig
 from windrose_server.paths import ServerPaths
 
 PERSISTENT = "ServerDescription_Persistent"
+
+# A world backup, <id>_<game version>_<label>.zip: the label is "Latest" for the
+# newest backup, which the server loads, and the creation time for older ones.
+BACKUP_NAME = re.compile(
+    r"(?P<id>[0-9A-Fa-f]{32})_(?P<version>\d+(?:\.\d+){1,3})_(?P<label>[^/\\]+)\.zip"
+)
+LATEST = "Latest"
 
 # The server's own defaults (written by it on a first start without the file),
 # except for CanLaunchMultipleServerInstances, which the container always disables.
@@ -138,18 +146,41 @@ def resolve_persistent_server_id(id_file: Path, current: str) -> str:
     return server_id
 
 
-def find_worlds(save_profile_dir: Path) -> list[str]:
-    """Return the IDs of all worlds in the save profile.
+def has_latest_backup(world_dir: Path) -> bool:
+    """Return whether a world's backup folder holds the backup the server loads."""
+    return any(
+        (match := BACKUP_NAME.fullmatch(path.name))
+        and match["id"].upper() == world_dir.name.upper()
+        and match["label"] == LATEST
+        for path in world_dir.glob("*.zip")
+    )
 
-    Worlds live in ``RocksDB_v2/<game version>/Worlds/<id>``, and the server keeps a
-    backup of each in ``RocksDB_v2_Backups/Worlds/<id>``, from which it loads them.
-    Both count, so no game version is needed.
+
+def find_worlds(save_profile_dir: Path) -> list[str]:
+    """Return the IDs of the worlds the server can load.
+
+    At every start the server restores each world from its newest backup,
+    ``RocksDB_v2_Backups/Worlds/<id>/<id>_<game version>_Latest.zip``: only worlds
+    with that file count. The runtime database ``RocksDB_v2/<game version>/Worlds/<id>``
+    does not, because the server ignores it without the backup and creates a new
+    world (it is also left behind when the server deletes a world).
+
+    Worlds of game versions up to 0.10.0.4, ``RocksDB/<game version>/Worlds/<id>``,
+    count only while there are no current backups: the server migrates them only
+    then.
     """
-    candidates = [
-        *save_profile_dir.glob("RocksDB_v2/*/Worlds/*"),
-        *save_profile_dir.glob("RocksDB_v2_Backups/Worlds/*"),
-    ]
-    return sorted({path.name for path in candidates if path.is_dir()})
+    worlds = {
+        path.name
+        for path in save_profile_dir.glob("RocksDB_v2_Backups/Worlds/*")
+        if path.is_dir() and has_latest_backup(path)
+    }
+    if not worlds:
+        worlds = {
+            path.name
+            for path in save_profile_dir.glob("RocksDB/*/Worlds/*")
+            if path.is_dir()
+        }
+    return sorted(worlds)
 
 
 def resolve_world_island_id(

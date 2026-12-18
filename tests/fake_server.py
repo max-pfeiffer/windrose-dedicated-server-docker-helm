@@ -62,9 +62,11 @@ def main() -> int:
     persistent = description["ServerDescription_Persistent"]
     if not persistent["WorldIslandId"]:
         world = uuid.uuid4().hex.upper()
-        (saved / "SaveProfiles/Default/RocksDB_v2/0.10.0/Worlds" / world).mkdir(
-            parents=True
-        )
+        profile = saved / "SaveProfiles/Default"
+        (profile / "RocksDB_v2/0.10.0/Worlds" / world).mkdir(parents=True)
+        backups = profile / "RocksDB_v2_Backups/Worlds" / world
+        backups.mkdir(parents=True)
+        (backups / f"{world}_0.10.0_Latest.zip").touch()
         persistent["WorldIslandId"] = world
     if not persistent["InviteCode"]:
         persistent["InviteCode"] = "fake1234"
